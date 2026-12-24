@@ -1,0 +1,51 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Bingo</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+body{font-family:system-ui,sans-serif;background:#1b1f3b;color:#fff;margin:0;padding:16px;text-align:center}
+.box{max-width:480px;margin:auto}button,input{font-size:18px;padding:12px 18px;border-radius:10px;border:0;margin:6px}
+button{background:#ffb703;font-weight:700;cursor:pointer}button.s{background:#8ecae6}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:12px 0}
+.c{background:#fff;color:#1b1f3b;border-radius:10px;padding:16px 0;font-size:22px;font-weight:700;cursor:pointer;user-select:none}
+.c.m{background:#e63946;color:#fff}.h{font-weight:800;font-size:22px;color:#ffb703}
+.ball{width:110px;height:110px;line-height:110px;border-radius:50%;background:#ffb703;color:#1b1f3b;font-size:44px;font-weight:800;margin:10px auto}
+.called{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}.called span{background:#3a3f6b;border-radius:6px;padding:4px 7px;font-size:14px}
+.win{background:#2a9d8f;border-radius:12px;padding:12px;font-size:20px;margin:10px 0}small{opacity:.8}
+</style></head><body><div class="box"><h1>🎉 Family Bingo</h1><div id="app"></div></div>
+<script>
+const $=id=>document.getElementById(id),app=$('app');
+const room=new URLSearchParams(location.search).get('room');
+let peer,conns=[],players={},called=[],winner=null,round=0,card=[],marks=[],name='',hostConn=null,isHost=!room;
+const L='BINGO';
+function mkCard(){const c=[];for(let col=0;col<5;col++){const p=[];for(let i=1;i<=15;i++)p.push(col*15+i);p.sort(()=>Math.random()-.5);c.push(p.slice(0,5))}
+card=[];for(let r=0;r<5;r++)for(let col=0;col<5;col++)card.push(c[col][r]);card[12]=0;marks=card.map(n=>n===0)}
+function hasLine(m){const ls=[];for(let i=0;i<5;i++){ls.push([0,1,2,3,4].map(j=>i*5+j));ls.push([0,1,2,3,4].map(j=>j*5+i))}
+ls.push([0,6,12,18,24],[4,8,12,16,20]);return ls.some(l=>l.every(i=>m[i]))}
+function start(){app.innerHTML=`<p>Enter your name</p><input id=nm placeholder="Your name"><br><button onclick="go()">${isHost?'Create game':'Join game'}</button>`}
+function go(){name=$('nm').value.trim()||'Player';mkCard();peer=new Peer();
+peer.on('open',id=>{if(isHost){peer.on('connection',c=>{conns.push(c);c.on('data',d=>onHost(c,d));c.on('close',()=>{delete players[c.peer];push()});});players[id]=name;render()}
+else{hostConn=peer.connect(room);hostConn.on('open',()=>{hostConn.send({t:'join',name});render()});hostConn.on('data',onPlayer)}})
+peer.on('error',e=>{app.insertAdjacentHTML('afterbegin','<p>Connection problem: '+e.type+'. Refresh and try again.</p>')})}
+function push(){const s={t:'state',called,winner,round,players:Object.values(players)};conns.forEach(c=>c.open&&c.send(s));render()}
+function onHost(c,d){if(d.t==='join'){players[c.peer]=d.name;push()}
+if(d.t==='bingo')checkBingo(d.name,d.card)}
+function checkBingo(n,cd){const m=cd.map(x=>x===0||called.includes(x));if(hasLine(m)&&!winner){winner=n;push()}}
+function onPlayer(d){if(d.t==='state'){if(d.round!==round){round=d.round;mkCard()}called=d.called;winner=d.winner;players=d.players;render()}}
+function draw(){if(winner)return;const left=[];for(let i=1;i<=75;i++)if(!called.includes(i))left.push(i);if(!left.length)return;called.push(left[Math.random()*left.length|0]);push()}
+function again(){called=[];winner=null;round++;mkCard();push()}
+function tap(i){if(card[i]&&called.includes(card[i])){marks[i]=!marks[i];render()}}
+function bingo(){const m=card.map((n,i)=>marks[i]);if(!hasLine(m)){alert('No line yet — keep marking called numbers!');return}
+if(isHost)checkBingo(name,card);else hostConn.send({t:'bingo',name,card})}
+function lt(n){return L[Math.floor((n-1)/15)]+n}
+function render(){const last=called[called.length-1];const link=location.origin+location.pathname+'?room='+(peer&&peer.id);
+const plist=isHost?Object.values(players):players;
+let h='';
+if(isHost)h+=`<p>Send this link to your family:</p><input id=lk readonly value="${link}" style="width:90%;font-size:13px"><br><button class=s onclick="navigator.clipboard.writeText('${link}');this.textContent='Copied!'">Copy link</button><p><small>Keep this page open — you are the caller.</small></p>`;
+h+=`<p>Players (${plist.length}/7): ${plist.join(', ')}</p>`;
+if(winner)h+=`<div class=win>🏆 BINGO! ${winner} wins!</div>`;
+h+=last?`<div class=ball>${lt(last)}</div>`:'<p>Waiting for first number…</p>';
+if(isHost)h+=`<button onclick="draw()">Draw number</button><button class=s onclick="again()">New game</button>`;
+h+=`<div class=grid>`+[...L].map(x=>`<div class=h>${x}</div>`).join('')+card.map((n,i)=>`<div class="c ${marks[i]?'m':''}" onclick="tap(${i})">${n||'★'}</div>`).join('')+`</div><button onclick="bingo()">BINGO!</button>`;
+h+=`<p><small>Called (${called.length}):</small></p><div class=called>`+called.map(n=>`<span>${lt(n)}</span>`).join('')+`</div>`;
+app.innerHTML=h}
+start();
+</script></body></html>
