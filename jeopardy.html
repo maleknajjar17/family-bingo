@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family Jeopardy</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#060b46;color:#fff;font-family:system-ui,Arial,sans-serif;padding:12px;text-align:center}
+h1{color:#ffd54a;margin:6px 0 14px}
+button{white-space:nowrap;font:inherit;cursor:pointer;border:0;border-radius:8px;padding:10px 16px;background:#ffd54a;color:#111;font-weight:700}
+button.alt{background:#fff}
+button:disabled{opacity:.3;cursor:default}
+input{font:inherit;padding:10px;border-radius:8px;border:0;width:100%;margin:4px 0}
+.hide{display:none!important}
+#setup{max-width:360px;margin:auto}
+#board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;max-width:1000px;margin:auto}
+.cat{background:#1426a8;padding:10px 2px;font-weight:700;text-transform:uppercase;font-size:clamp(10px,2vw,18px);border-radius:6px;display:flex;align-items:center;justify-content:center}
+.tile{background:#1426a8;color:#ffd54a;font-size:clamp(14px,3.5vw,34px);padding:clamp(12px,3vw,26px) 0}
+#scores{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0}
+.score{background:#1426a8;border-radius:8px;padding:8px 14px;min-width:100px;overflow-wrap:anywhere}
+.score b{display:block;font-size:22px;color:#ffd54a}
+#clue{position:fixed;inset:0;background:#1426a8;overflow:auto;padding:20px}
+#q{font-size:clamp(22px,4.5vw,44px);margin:6vh auto 20px;max-width:900px}
+#a{font-size:clamp(20px,4vw,38px);color:#ffd54a;margin:16px}
+.row{display:flex;gap:8px;justify-content:center;align-items:center;margin:6px}
+.row span{width:140px;text-align:right;overflow-wrap:anywhere}
+.actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:14px}
+</style>
+</head>
+<body>
+<h1>FAMILY JEOPARDY</h1>
+
+<form id="setup">
+  <p>Enter up to 7 player or team names.</p>
+  <div id="names"></div>
+  <button>Start game</button>
+</form>
+
+<div id="game" class="hide">
+  <h2 id="winner" class="hide"></h2>
+  <div id="board"></div>
+  <div id="scores"></div>
+  <div class="actions">
+    <button class="alt" id="undo">Undo last</button>
+    <button class="alt" id="reset">New game</button>
+  </div>
+</div>
+
+<div id="clue" class="hide">
+  <div id="meta"></div>
+  <div id="q"></div>
+  <button id="show">Show answer</button>
+  <div id="a" class="hide"></div>
+  <div id="judge"></div>
+  <div class="actions">
+    <button class="alt" id="skip">Nobody / skip</button>
+    <button class="alt" id="back">Back to board</button>
+  </div>
+</div>
+
+<script>
+const D=[
+["Football",[
+["How many players does each team have on the pitch at kick-off?","11"],
+["Which country has won the most men's World Cups?","Brazil (5)"],
+["Which country hosted the 2022 World Cup?","Qatar"],
+["What is the name of Real Madrid's home stadium?","Santiago Bernabéu"],
+["Saudi Arabia shocked which team 2–1 at the 2022 World Cup?","Argentina"]]],
+["Arab World",[
+["What is the capital of Saudi Arabia?","Riyadh"],
+["Which famous river flows through Cairo?","The Nile"],
+["In which country is the ancient city of Petra?","Jordan"],
+["In which city is the Burj Khalifa?","Dubai"],
+["What is the capital of Morocco?","Rabat"]]],
+["Science",[
+["What do we commonly call H2O?","Water"],
+["Which planet is known as the Red Planet?","Mars"],
+["Which gas do plants take in from the air to make food?","Carbon dioxide"],
+["What is the largest organ of the human body?","The skin"],
+["What is the chemical symbol for gold?","Au"]]],
+["Movies",[
+["What is the name of the young lion in The Lion King?","Simba"],
+["In Frozen, which sister has ice powers?","Elsa"],
+["What is Spider-Man's real name?","Peter Parker"],
+["What is the name of the cowboy in Toy Story?","Woody"],
+["What is the name of Black Panther's home country?","Wakanda"]]],
+["General",[
+["How many days are there in a leap year?","366"],
+["What is the largest ocean on Earth?","The Pacific Ocean"],
+["How many sides does a hexagon have?","6"],
+["How many colours are traditionally named in a rainbow?","7"],
+["What is the smallest country in the world by area?","Vatican City"]]]
+];
+const KEY="familyJeopardy1";
+const $=id=>document.getElementById(id);
+let S=null, history=[], cur=null;
+
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+
+for(let i=1;i<=7;i++){const n=el("input","");n.placeholder="Player "+i+(i>1?" (optional)":"");n.maxLength=20;$("names").appendChild(n)}
+
+$("setup").onsubmit=e=>{
+  e.preventDefault();
+  const names=[...$("names").children].map(i=>i.value.trim()).filter(Boolean);
+  if(!names.length){alert("Enter at least one name.");return}
+  S={players:names.map(n=>({n,s:0})),used:[]};history=[];save();render();
+};
+
+function render(){
+  $("setup").classList.toggle("hide",!!S);
+  $("game").classList.toggle("hide",!S);
+  if(!S)return;
+  const b=$("board");b.textContent="";
+  D.forEach(c=>b.appendChild(el("div",c[0],"cat")));
+  for(let r=0;r<5;r++)D.forEach((c,i)=>{
+    const id=i+"-"+r, t=el("button","$"+(r+1)*200,"tile");
+    t.dataset.id=id;t.disabled=S.used.includes(id);
+    t.onclick=()=>open(i,r);b.appendChild(t);
+  });
+  const sc=$("scores");sc.textContent="";
+  S.players.forEach(p=>{const d=el("div",p.n,"score");d.appendChild(el("b",money(p.s)));sc.appendChild(d)});
+  const done=S.used.length===25;
+  $("winner").classList.toggle("hide",!done);
+  if(done){
+    const top=Math.max(...S.players.map(p=>p.s));
+    const w=S.players.filter(p=>p.s===top).map(p=>p.n);
+    $("winner").textContent=(w.length>1?"It's a tie: "+w.join(" & "):"Winner: "+w[0])+" ("+money(top)+")";
+  }
+  $("undo").disabled=!history.length;
+}
+function money(v){return (v<0?"-$":"$")+Math.abs(v)}
+
+function open(i,r){
+  cur={id:i+"-"+r,v:(r+1)*200,before:JSON.stringify(S),wrong:new Set()};
+  $("meta").textContent=D[i][0]+" · $"+cur.v;
+  $("q").textContent=D[i][1][r][0];
+  $("a").textContent=D[i][1][r][1];
+  $("a").classList.add("hide");$("show").classList.remove("hide");
+  judge();$("clue").classList.remove("hide");
+}
+function judge(){
+  const j=$("judge");j.textContent="";
+  S.players.forEach((p,k)=>{
+    const row=el("div","","row"), yes=el("button","✔ Right"), no=el("button","✖ Wrong","alt");
+    yes.disabled=no.disabled=cur.wrong.has(k);
+    yes.onclick=()=>{p.s+=cur.v;close(true)};
+    no.onclick=()=>{p.s-=cur.v;cur.wrong.add(k);save();judge()};
+    row.append(el("span",p.n),yes,no);j.appendChild(row);
+  });
+}
+function close(used){
+  if(used)S.used.push(cur.id);
+  if(used||cur.wrong.size)history.push(cur.before);
+  cur=null;save();$("clue").classList.add("hide");render();
+}
+$("show").onclick=()=>{$("a").classList.remove("hide");$("show").classList.add("hide")};
+$("skip").onclick=()=>close(true);
+// Going back cancels any points given on this clue
+$("back").onclick=()=>{S=JSON.parse(cur.before);cur=null;save();$("clue").classList.add("hide");render()};
+$("undo").onclick=()=>{if(history.length){S=JSON.parse(history.pop());save();render()}};
+$("reset").onclick=()=>{if(confirm("Start a new game? Scores will be cleared.")){S=null;history=[];try{localStorage.removeItem(KEY)}catch(e){}render()}};
+
+try{
+  const o=JSON.parse(localStorage.getItem(KEY));
+  if(o&&Array.isArray(o.players)&&Array.isArray(o.used))S=o;
+}catch(e){}
+render();
+</script>
+</body>
+</html>
