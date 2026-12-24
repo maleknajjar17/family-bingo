@@ -1,5 +1,5 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Bingo</title>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
 body{font-family:system-ui,sans-serif;background:#1b1f3b;color:#fff;margin:0;padding:16px;text-align:center}
 .box{max-width:480px;margin:auto}button,input{font-size:18px;padding:12px 18px;border-radius:10px;border:0;margin:6px}
@@ -13,39 +13,52 @@ button{background:#ffb703;font-weight:700;cursor:pointer}button.s{background:#8e
 </style></head><body><div class="box"><h1>🎉 Family Bingo</h1><div id="app"></div></div>
 <script>
 const $=id=>document.getElementById(id),app=$('app');
-const room=new URLSearchParams(location.search).get('room');
-let peer,conns=[],players={},called=[],winner=null,round=0,card=[],marks=[],name='',hostConn=null,isHost=!room;
+const q=new URLSearchParams(location.search),rnd=()=>Math.random().toString(36).slice(2,12);
+const isHost=!q.get('room')||q.has('host'),room=q.get('room')||rnd(),base='family-bingo-mj/'+room;
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const KEY='bingo-'+(isHost?'host-':'guest-')+room,saved=load(KEY)||{};
+const me=saved.me||rnd();
+let players=saved.players||{},called=saved.called||[],winner=saved.winner||null,round=saved.round||0,card=saved.card||[],marks=saved.marks||[],name=saved.name||'',client=null,online=false,seen=false,copied=false;
 const L='BINGO';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const persist=()=>save(KEY,{me,players,called,winner,round,card,marks,name});
 function mkCard(){const c=[];for(let col=0;col<5;col++){const p=[];for(let i=1;i<=15;i++)p.push(col*15+i);p.sort(()=>Math.random()-.5);c.push(p.slice(0,5))}
 card=[];for(let r=0;r<5;r++)for(let col=0;col<5;col++)card.push(c[col][r]);card[12]=0;marks=card.map(n=>n===0)}
 function hasLine(m){const ls=[];for(let i=0;i<5;i++){ls.push([0,1,2,3,4].map(j=>i*5+j));ls.push([0,1,2,3,4].map(j=>j*5+i))}
-ls.push([0,6,12,18,24],[4,8,12,16,20]);return ls.some(l=>l.every(i=>m[i]))}
-function start(){app.innerHTML=`<p>Enter your name</p><input id=nm placeholder="Your name"><br><button onclick="go()">${isHost?'Create game':'Join game'}</button>`}
-function go(){name=$('nm').value.trim()||'Player';mkCard();peer=new Peer();
-peer.on('open',id=>{if(isHost){peer.on('connection',c=>{conns.push(c);c.on('data',d=>onHost(c,d));c.on('close',()=>{delete players[c.peer];push()});});players[id]=name;render()}
-else{hostConn=peer.connect(room);hostConn.on('open',()=>{hostConn.send({t:'join',name});render()});hostConn.on('data',onPlayer)}})
-peer.on('error',e=>{app.insertAdjacentHTML('afterbegin','<p>Connection problem: '+e.type+'. Refresh and try again.</p>')})}
-function push(){const s={t:'state',called,winner,round,players:Object.values(players)};conns.forEach(c=>c.open&&c.send(s));render()}
-function onHost(c,d){if(d.t==='join'){players[c.peer]=d.name;push()}
-if(d.t==='bingo')checkBingo(d.name,d.card)}
-function checkBingo(n,cd){const m=cd.map(x=>x===0||called.includes(x));if(hasLine(m)&&!winner){winner=n;push()}}
-function onPlayer(d){if(d.t==='state'){if(d.round!==round){round=d.round;mkCard()}called=d.called;winner=d.winner;players=d.players;render()}}
+ls.push([0,6,12,18,24],[4,8,12,16,20]);return ls.some(l=>l.every(i=>marks[i]&&(card[i]===0||called.includes(card[i]))))}
+function start(){app.innerHTML=`<p>Enter your name</p><input id=nm maxlength=20 placeholder="Your name"><br><button onclick="go()">${isHost?'Create game':'Join game'}</button>`}
+function go(){name=$('nm').value.trim()||'Player';mkCard();if(isHost){players[me]=name;history.replaceState(null,'','?room='+room+'&host=1')}persist();connect()}
+function connect(){render();
+client=mqtt.connect('wss://broker.emqx.io:8084/mqtt',{reconnectPeriod:2000});
+client.on('connect',()=>{online=true;client.subscribe(base+(isHost?'/up':'/state'),()=>{isHost?push():join()});render()});
+client.on('close',()=>{online=false;render()});
+client.on('message',(t,m)=>{let d;try{d=JSON.parse(m)}catch(e){return}isHost?onHost(d):onPlayer(d)});
+if(!isHost)setInterval(join,4000)}
+function send(t,d,o){if(client&&online)client.publish(base+t,JSON.stringify(d),o)}
+function join(){send('/up',{t:'join',id:me,name})}
+function push(){persist();send('/state',{called,winner,round,players},{retain:true,qos:1});render()}
+function onHost(d){if(d.t==='join'){if(players[d.id]||Object.keys(players).length<7){players[d.id]=String(d.name).slice(0,20);push()}}
+if(d.t==='bingo'&&d.round===round&&!winner&&players[d.id]&&valid(d.card)){winner=players[d.id];push()}}
+function valid(c){const k=card,m=marks;card=c;marks=c.map(x=>x===0||called.includes(x));const ok=hasLine(marks);card=k;marks=m;return ok}
+function onPlayer(d){seen=true;if(d.round!==round){round=d.round;mkCard()}called=d.called;winner=d.winner;players=d.players;persist();render()}
 function draw(){if(winner)return;const left=[];for(let i=1;i<=75;i++)if(!called.includes(i))left.push(i);if(!left.length)return;called.push(left[Math.random()*left.length|0]);push()}
-function again(){called=[];winner=null;round++;mkCard();push()}
-function tap(i){if(card[i]&&called.includes(card[i])){marks[i]=!marks[i];render()}}
-function bingo(){const m=card.map((n,i)=>marks[i]);if(!hasLine(m)){alert('No line yet — keep marking called numbers!');return}
-if(isHost)checkBingo(name,card);else hostConn.send({t:'bingo',name,card})}
+function again(){if(!confirm('Start a new round?'))return;called=[];winner=null;round++;mkCard();push()}
+function tap(i){if(card[i]&&called.includes(card[i])){marks[i]=!marks[i];persist();render()}}
+function bingo(){if(!hasLine(marks)){alert('No line yet. Keep marking called numbers.');return}
+if(isHost){if(!winner){winner=name;push()}}else send('/up',{t:'bingo',id:me,card,round},{qos:1})}
 function lt(n){return L[Math.floor((n-1)/15)]+n}
-function render(){const last=called[called.length-1];const link=location.origin+location.pathname+'?room='+(peer&&peer.id);
-const plist=isHost?Object.values(players):players;
-let h='';
-if(isHost)h+=`<p>Send this link to your family:</p><input id=lk readonly value="${link}" style="width:90%;font-size:13px"><br><button class=s onclick="navigator.clipboard.writeText('${link}');this.textContent='Copied!'">Copy link</button><p><small>Keep this page open — you are the caller.</small></p>`;
-h+=`<p>Players (${plist.length}/7): ${plist.join(', ')}</p>`;
-if(winner)h+=`<div class=win>🏆 BINGO! ${winner} wins!</div>`;
+function copy(){const l=$('lk');l.select();navigator.clipboard?.writeText(l.value);copied=true;render()}
+function render(){const last=called[called.length-1],link=location.origin+location.pathname+'?room='+room,list=Object.values(players).map(esc);
+let h=online?'':'<p>Connecting…</p>';
+if(isHost)h+=`<p>Send this link to your family:</p><input id=lk readonly value="${link}" style="width:90%;font-size:13px"><br><button class=s onclick="copy()">${copied?'Copied':'Copy link'}</button><p><small>You are the caller.</small></p>`;
+else if(!seen)h+='<p>Waiting for the host…</p>';
+else if(!players[me])h+=list.length>=7?'<p>The game is full (7 players).</p>':'<p>Joining…</p>';
+h+=`<p>Players (${list.length}/7): ${list.join(', ')}</p>`;
+if(winner)h+=`<div class=win>🏆 BINGO! ${esc(winner)} wins!</div>`;
 h+=last?`<div class=ball>${lt(last)}</div>`:'<p>Waiting for first number…</p>';
 if(isHost)h+=`<button onclick="draw()">Draw number</button><button class=s onclick="again()">New game</button>`;
 h+=`<div class=grid>`+[...L].map(x=>`<div class=h>${x}</div>`).join('')+card.map((n,i)=>`<div class="c ${marks[i]?'m':''}" onclick="tap(${i})">${n||'★'}</div>`).join('')+`</div><button onclick="bingo()">BINGO!</button>`;
 h+=`<p><small>Called (${called.length}):</small></p><div class=called>`+called.map(n=>`<span>${lt(n)}</span>`).join('')+`</div>`;
 app.innerHTML=h}
-start();
+name?connect():start();
 </script></body></html>
